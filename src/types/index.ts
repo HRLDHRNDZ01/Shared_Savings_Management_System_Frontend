@@ -34,6 +34,7 @@ export interface UserGroup {
 
 export interface SavingsSpace {
   id: string
+  ownerId: string
   name: string
   balance: number
   goal: number

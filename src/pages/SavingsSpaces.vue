@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import EmptyState from '@/components/EmptyState.vue'
+import { useAuthStore } from '@/stores/auth'
 import { useInvitesStore } from '@/stores/invites'
 import { useSpacesStore } from '@/stores/spaces'
 import type { SpaceType, UserSearchResult } from '@/types'
@@ -8,6 +9,11 @@ import { formatCurrency } from '@/utils/format'
 
 const spacesStore = useSpacesStore()
 const invitesStore = useInvitesStore()
+const auth = useAuthStore()
+const deletingSpaceId = ref('')
+const deleteError = ref('')
+const deleteTarget = ref<{ id: string; name: string } | null>(null)
+const deleteCancelBtn = ref<HTMLButtonElement | null>(null)
 
 const showForm = ref(false)
 const formError = ref('')
@@ -37,6 +43,45 @@ const inviteSpace = computed(() =>
 )
 
 const activeMembers = computed(() => membersFor(inviteSpaceId.value))
+
+function isOwner(space: { ownerId: string; members: { userId: string; role: string }[] }) {
+  const userId = auth.user?.id
+  if (!userId) return false
+  if (space.ownerId && space.ownerId === userId) return true
+  return space.members.some((member) => member.userId === userId && member.role === 'owner')
+}
+
+function confirmDelete(spaceId: string, spaceName: string) {
+  deleteError.value = ''
+  deleteTarget.value = { id: spaceId, name: spaceName }
+}
+
+function closeDeleteModal() {
+  if (deletingSpaceId.value) return
+  deleteTarget.value = null
+}
+
+async function executeDelete() {
+  if (!deleteTarget.value || deletingSpaceId.value) return
+
+  const { id: spaceId, name: spaceName } = deleteTarget.value
+  deletingSpaceId.value = spaceId
+  deleteError.value = ''
+  try {
+    await spacesStore.deleteSpace(spaceId)
+    if (inviteSpaceId.value === spaceId) closeInvite()
+    formSuccess.value = `"${spaceName}" was deleted.`
+    deleteTarget.value = null
+  } catch (error) {
+    deleteError.value = error instanceof Error ? error.message : 'Unable to delete space.'
+  } finally {
+    deletingSpaceId.value = ''
+  }
+}
+
+function onDeleteModalKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') closeDeleteModal()
+}
 
 function membersFor(spaceId: string) {
   if (!spaceId) return []
@@ -195,9 +240,26 @@ watch(searchQuery, (value) => {
   }, 350)
 })
 
+watch(deleteTarget, async (target) => {
+  if (target) {
+    document.body.style.overflow = 'hidden'
+    window.addEventListener('keydown', onDeleteModalKeydown)
+    await nextTick()
+    deleteCancelBtn.value?.focus()
+  } else {
+    document.body.style.overflow = ''
+    window.removeEventListener('keydown', onDeleteModalKeydown)
+  }
+})
+
 onMounted(async () => {
   await spacesStore.fetchSpaces()
   await syncSharedMembers()
+})
+
+onUnmounted(() => {
+  document.body.style.overflow = ''
+  window.removeEventListener('keydown', onDeleteModalKeydown)
 })
 </script>
 
@@ -312,6 +374,7 @@ onMounted(async () => {
     </section>
 
     <p v-if="formSuccess" class="alert alert--success" role="status">{{ formSuccess }}</p>
+    <p v-if="deleteError && !deleteTarget" class="alert alert--error" role="alert">{{ deleteError }}</p>
     <p v-if="spacesStore.error && !showForm" class="alert alert--error" role="alert">
       {{ spacesStore.error }}
     </p>
@@ -335,11 +398,25 @@ onMounted(async () => {
         </div>
         <p class="card__progress">{{ space.progress }}% complete</p>
 
-        <div v-if="space.type === 'Shared'" class="card__actions">
-          <button type="button" class="btn btn--ghost btn--small" @click="openInvite(space.id)">
+        <div class="card__actions">
+          <button
+            v-if="space.type === 'Shared' && isOwner(space)"
+            type="button"
+            class="btn btn--ghost btn--small"
+            @click="openInvite(space.id)"
+          >
             Invite
           </button>
-          <span v-if="membersFor(space.id).length" class="members-count">
+          <button
+            v-if="isOwner(space)"
+            type="button"
+            class="btn btn--danger btn--small"
+            :disabled="spacesStore.isSaving && deletingSpaceId === space.id"
+            @click="confirmDelete(space.id, space.name)"
+          >
+            {{ spacesStore.isSaving && deletingSpaceId === space.id ? 'Deleting…' : 'Delete' }}
+          </button>
+          <span v-if="space.type === 'Shared' && membersFor(space.id).length" class="members-count">
             {{ membersFor(space.id).length }}
             {{ membersFor(space.id).length === 1 ? 'member' : 'members' }}
           </span>
@@ -359,6 +436,45 @@ onMounted(async () => {
         </div>
       </article>
     </section>
+
+    <div
+      v-if="deleteTarget"
+      class="modal-overlay"
+      @click.self="closeDeleteModal"
+    >
+      <div
+        class="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="delete-space-title"
+        aria-describedby="delete-space-message"
+      >
+        <h2 id="delete-space-title">Delete space</h2>
+        <p id="delete-space-message">
+          Are you sure you want to Delete "{{ deleteTarget.name }}"?
+        </p>
+        <p v-if="deleteError" class="alert alert--error" role="alert">{{ deleteError }}</p>
+        <div class="modal__actions">
+          <button
+            ref="deleteCancelBtn"
+            type="button"
+            class="btn btn--ghost"
+            :disabled="Boolean(deletingSpaceId)"
+            @click="closeDeleteModal"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="btn btn--danger"
+            :disabled="Boolean(deletingSpaceId)"
+            @click="executeDelete"
+          >
+            {{ deletingSpaceId ? 'Deleting…' : 'Delete' }}
+          </button>
+        </div>
+      </div>
+    </div>
   </main>
 </template>
 
@@ -418,6 +534,11 @@ onMounted(async () => {
   background: transparent;
   color: var(--ss-ink);
   border: 1px solid var(--ss-line);
+}
+
+.btn--danger {
+  background: #9b2c2c;
+  color: #fff;
 }
 
 .btn--small {
@@ -662,6 +783,62 @@ onMounted(async () => {
   margin: 0;
   color: var(--ss-muted);
   font-size: 0.85rem;
+}
+
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 1.25rem;
+  background: rgba(16, 35, 28, 0.45);
+  backdrop-filter: blur(4px);
+  animation: fade 160ms ease-out;
+}
+
+.modal {
+  width: min(100%, 24rem);
+  border: 1px solid var(--ss-line);
+  border-radius: 1rem;
+  background: var(--ss-surface);
+  padding: 1.25rem 1.2rem 1.15rem;
+  box-shadow: 0 18px 48px rgba(16, 35, 28, 0.18);
+  animation: rise 200ms ease-out;
+}
+
+.modal h2 {
+  margin: 0 0 0.55rem;
+  font-family: 'Fraunces', serif;
+  font-size: 1.25rem;
+}
+
+.modal p {
+  margin: 0;
+  color: var(--ss-muted);
+  font-size: 0.95rem;
+  line-height: 1.45;
+}
+
+.modal .alert {
+  margin-top: 0.85rem;
+}
+
+.modal__actions {
+  display: flex;
+  justify-content: end;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  margin-top: 1.2rem;
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 @keyframes rise {
