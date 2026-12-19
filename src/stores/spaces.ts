@@ -27,6 +27,7 @@ function mapSpace(raw: Record<string, unknown>): SavingsSpace {
 
   return {
     id: String(raw.space_id ?? raw.id ?? ''),
+    ownerId: String(raw.user_id ?? raw.owner_id ?? ''),
     name: String(raw.name ?? raw.title ?? 'Untitled'),
     balance: Number(raw.balance ?? raw.current_balance ?? 0),
     goal: Number(raw.target_amount ?? raw.goal ?? 0),
@@ -123,6 +124,31 @@ export const useSpacesStore = defineStore('spaces', () => {
     }
   }
 
+  async function deleteSpace(spaceId: string) {
+    isSaving.value = true
+    error.value = ''
+    try {
+      const response = await apiFetch(`/api/spaces/${spaceId}`, {
+        method: 'DELETE',
+      })
+      const data = await response.json().catch(() => null)
+
+      if (!response.ok) {
+        throw new Error(data?.message || 'Unable to delete space.')
+      }
+
+      spaces.value = spaces.value.filter((space) => space.id !== spaceId)
+      apiSpaceCount.value = spaces.value.length
+      apiTotalBalance.value = spaces.value.reduce((sum, space) => sum + space.balance, 0)
+      return data
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : 'Unable to delete space.'
+      throw err
+    } finally {
+      isSaving.value = false
+    }
+  }
+
   function clear() {
     spaces.value = []
     apiTotalBalance.value = 0
@@ -142,6 +168,7 @@ export const useSpacesStore = defineStore('spaces', () => {
     recentSpaces,
     fetchSpaces,
     createSpace,
+    deleteSpace,
     setSpaceMembers,
     clear,
   }

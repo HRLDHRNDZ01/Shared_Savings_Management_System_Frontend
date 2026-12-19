@@ -12,6 +12,17 @@ const spacesStore = useSpacesStore()
 const inviteActionError = ref('')
 const inviteActionSuccess = ref('')
 const actingInviteId = ref('')
+const markReadError = ref('')
+
+async function markAllAsRead() {
+  markReadError.value = ''
+  try {
+    await notificationsStore.markAllAsRead()
+  } catch (error) {
+    markReadError.value =
+      error instanceof Error ? error.message : 'Unable to mark notifications as read.'
+  }
+}
 
 async function acceptInvite(inviteId: string) {
   inviteActionError.value = ''
@@ -63,12 +74,13 @@ onMounted(() => {
         type="button"
         class="btn btn--ghost"
         :disabled="!notificationsStore.notifications.length"
-        @click="notificationsStore.markAllAsRead()"
+        @click="markAllAsRead"
       >
         Mark all as read
       </button>
     </header>
 
+    <p v-if="markReadError" class="alert alert--error" role="alert">{{ markReadError }}</p>
     <p v-if="inviteActionError" class="alert alert--error" role="alert">{{ inviteActionError }}</p>
     <p v-if="inviteActionSuccess" class="alert alert--success" role="status">
       {{ inviteActionSuccess }}
