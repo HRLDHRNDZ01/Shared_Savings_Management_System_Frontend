@@ -9,7 +9,9 @@ function mapNotification(raw: Record<string, unknown>): AppNotification {
   const unread =
     typeof raw.unread === 'boolean'
       ? raw.unread
-      : raw.read_at == null && raw.is_read !== true && raw.read !== true
+      : raw.is_read === true || raw.is_read === 1 || raw.read === true
+        ? false
+        : raw.read_at == null
 
   return {
     id: String(raw.notification_id ?? raw.id ?? ''),
@@ -105,9 +107,28 @@ export const useNotificationsStore = defineStore('notifications', () => {
     isRealtimeConnected.value = false
   }
 
-  function markAllAsRead() {
+  async function markAllAsRead() {
+    const previous = notifications.value.map((note) => ({ ...note }))
+    const previousUnread = apiUnreadCount.value
+
     notifications.value = notifications.value.map((note) => ({ ...note, unread: false }))
     apiUnreadCount.value = 0
+
+    try {
+      const response = await apiFetch('/api/notifications/read-all', {
+        method: 'POST',
+      })
+      const payload = await response.json().catch(() => null)
+
+      if (!response.ok) {
+        throw new Error(payload?.message || 'Unable to mark notifications as read.')
+      }
+    } catch (err) {
+      notifications.value = previous
+      apiUnreadCount.value = previousUnread
+      error.value = err instanceof Error ? err.message : 'Unable to mark notifications as read.'
+      throw err
+    }
   }
 
   function clear() {
