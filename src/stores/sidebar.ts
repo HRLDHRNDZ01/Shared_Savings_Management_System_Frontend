@@ -4,6 +4,43 @@ import type { SidebarMenuItem, UserGroup } from '@/types'
 import { apiFetch } from '@/utils/api'
 import { fullNameFromParts } from '@/utils/format'
 
+export interface MaintenanceUser {
+  id: string
+  name: string
+  firstName: string
+  lastName: string
+  email: string
+  username: string
+  phone: string
+  role: string
+  groupId: string
+  groupName: string
+}
+
+export interface MaintenanceUserPayload {
+  username: string
+  firstName: string
+  lastName: string
+  email: string
+  phone?: string
+  role: 'admin' | 'user'
+  groupId?: string | null
+  password?: string
+  passwordConfirmation?: string
+}
+
+function firstApiError(payload: unknown, fallback: string) {
+  if (!payload || typeof payload !== 'object') return fallback
+  const body = payload as { message?: unknown; errors?: Record<string, unknown> }
+  if (body.errors && typeof body.errors === 'object') {
+    const first = Object.values(body.errors)
+      .flatMap((value) => (Array.isArray(value) ? value : [value]))
+      .find((value) => typeof value === 'string' && value.trim())
+    if (typeof first === 'string') return first
+  }
+  return typeof body.message === 'string' && body.message.trim() ? body.message : fallback
+}
+
 function mapMenu(raw: Record<string, unknown>): SidebarMenuItem {
   return {
     id: String(raw.sidebar_menu_id ?? raw.id ?? ''),
@@ -33,9 +70,7 @@ export const useSidebarStore = defineStore('sidebar', () => {
   const menus = ref<SidebarMenuItem[]>([])
   const availableMenus = ref<SidebarMenuItem[]>([])
   const groups = ref<UserGroup[]>([])
-  const users = ref<
-    Array<{ id: string; name: string; email: string; role: string; groupId: string; groupName: string }>
-  >([])
+  const users = ref<MaintenanceUser[]>([])
   const isLoading = ref(false)
   const isSaving = ref(false)
   const error = ref('')
@@ -98,12 +133,19 @@ export const useSidebarStore = defineStore('sidebar', () => {
             item.user_group && typeof item.user_group === 'object'
               ? (item.user_group as Record<string, unknown>)
               : null
+          const rawName = String(item.name ?? '').trim()
+          const nameParts = rawName.split(/\s+/).filter(Boolean)
+          const firstName = String(item.first_name ?? '').trim() || nameParts[0] || ''
+          const lastName =
+            String(item.last_name ?? '').trim() || nameParts.slice(1).join(' ')
           return {
             id: String(item.user_id ?? item.id ?? ''),
-            name:
-              String(item.name ?? '') ||
-              fullNameFromParts(String(item.first_name ?? ''), String(item.last_name ?? '')),
+            name: rawName || fullNameFromParts(firstName, lastName),
+            firstName,
+            lastName,
             email: String(item.email ?? ''),
+            username: String(item.username ?? ''),
+            phone: String(item.contact_number ?? ''),
             role: String(item.role ?? 'user'),
             groupId: String(item.user_group_id ?? group?.user_group_id ?? ''),
             groupName: String(group?.name ?? ''),
@@ -132,7 +174,7 @@ export const useSidebarStore = defineStore('sidebar', () => {
       })
       const data = await response.json().catch(() => null)
       if (!response.ok) {
-        throw new Error(data?.message || 'Unable to create group.')
+        throw new Error(firstApiError(data, 'Unable to create group.'))
       }
       await fetchMaintenanceData()
     } catch (err) {
@@ -155,7 +197,7 @@ export const useSidebarStore = defineStore('sidebar', () => {
       })
       const data = await response.json().catch(() => null)
       if (!response.ok) {
-        throw new Error(data?.message || 'Unable to update group menus.')
+        throw new Error(firstApiError(data, 'Unable to update group menus.'))
       }
       await fetchMaintenanceData()
     } catch (err) {
@@ -166,23 +208,151 @@ export const useSidebarStore = defineStore('sidebar', () => {
     }
   }
 
-  async function assignUserGroup(userId: string, groupId: string | null) {
+  function userBody(payload: MaintenanceUserPayload, includePassword: boolean) {
+    const body: Record<string, unknown> = {
+      username: payload.username,
+      first_name: payload.firstName,
+      last_name: payload.lastName,
+      email: payload.email,
+      contact_number: payload.phone?.trim() || null,
+      role: payload.role,
+      user_group_id: payload.role === 'admin' ? null : payload.groupId ? Number(payload.groupId) : null,
+    }
+    if (includePassword && payload.password) {
+      body.password = payload.password
+      body.password_confirmation = payload.passwordConfirmation || payload.password
+    }
+    return body
+  }
+
+  async function createUser(payload: MaintenanceUserPayload) {
     isSaving.value = true
     error.value = ''
     try {
-      const response = await apiFetch(`/api/admin/users/${userId}/group`, {
+      const response = await apiFetch('/api/admin/users', {
+        method: 'POST',
+        body: JSON.stringify(userBody(payload, true)),
+      })
+      const data = await response.json().catch(() => null)
+      if (!response.ok) {
+        throw new Error(firstApiError(data, 'Unable to create user.'))
+      }
+      await fetchMaintenanceData()
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : 'Unable to create user.'
+      throw err
+    } finally {
+      isSaving.value = false
+    }
+  }
+
+  async function updateUser(userId: string, payload: MaintenanceUserPayload) {
+    isSaving.value = true
+    error.value = ''
+    try {
+      const response = await apiFetch(`/api/admin/users/${userId}`, {
+        method: 'PUT',
+        body: JSON.stringify(userBody(payload, Boolean(payload.password))),
+      })
+      const data = await response.json().catch(() => null)
+      if (!response.ok) {
+        throw new Error(firstApiError(data, 'Unable to update user.'))
+      }
+      await fetchMaintenanceData()
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : 'Unable to update user.'
+      throw err
+    } finally {
+      isSaving.value = false
+    }
+  }
+
+  async function resetUserPassword(
+    userId: string,
+    password: string,
+    passwordConfirmation: string,
+    refresh = true,
+  ) {
+    isSaving.value = true
+    error.value = ''
+    try {
+      const response = await apiFetch(`/api/admin/users/${userId}`, {
         method: 'PUT',
         body: JSON.stringify({
-          user_group_id: groupId ? Number(groupId) : null,
+          password,
+          password_confirmation: passwordConfirmation,
         }),
       })
       const data = await response.json().catch(() => null)
       if (!response.ok) {
-        throw new Error(data?.message || 'Unable to assign user group.')
+        throw new Error(firstApiError(data, 'Unable to update password.'))
+      }
+      if (refresh) await fetchMaintenanceData()
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : 'Unable to update password.'
+      throw err
+    } finally {
+      isSaving.value = false
+    }
+  }
+
+  async function deleteUser(userId: string) {
+    isSaving.value = true
+    error.value = ''
+    try {
+      const response = await apiFetch(`/api/admin/users/${userId}`, {
+        method: 'DELETE',
+      })
+      const data = await response.json().catch(() => null)
+      if (!response.ok) {
+        throw new Error(firstApiError(data, 'Unable to delete user.'))
       }
       await fetchMaintenanceData()
     } catch (err) {
+      error.value = err instanceof Error ? err.message : 'Unable to delete user.'
+      throw err
+    } finally {
+      isSaving.value = false
+    }
+  }
+
+  async function putUserGroup(userId: string, groupId: string | null) {
+    const response = await apiFetch(`/api/admin/users/${userId}/group`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        user_group_id: groupId ? Number(groupId) : null,
+      }),
+    })
+    const data = await response.json().catch(() => null)
+    if (!response.ok) {
+      throw new Error(firstApiError(data, 'Unable to assign user group.'))
+    }
+  }
+
+  async function assignUserGroup(userId: string, groupId: string | null) {
+    isSaving.value = true
+    error.value = ''
+    try {
+      await putUserGroup(userId, groupId)
+      await fetchMaintenanceData()
+    } catch (err) {
       error.value = err instanceof Error ? err.message : 'Unable to assign user group.'
+      throw err
+    } finally {
+      isSaving.value = false
+    }
+  }
+
+  async function assignUserGroups(assignments: Array<{ userId: string; groupId: string | null }>) {
+    isSaving.value = true
+    error.value = ''
+    try {
+      for (const assignment of assignments) {
+        await putUserGroup(assignment.userId, assignment.groupId)
+      }
+      await fetchMaintenanceData()
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : 'Unable to assign user groups.'
       throw err
     } finally {
       isSaving.value = false
@@ -211,6 +381,11 @@ export const useSidebarStore = defineStore('sidebar', () => {
     createGroup,
     syncGroupMenus,
     assignUserGroup,
+    assignUserGroups,
+    createUser,
+    updateUser,
+    resetUserPassword,
+    deleteUser,
     clear,
   }
 })
