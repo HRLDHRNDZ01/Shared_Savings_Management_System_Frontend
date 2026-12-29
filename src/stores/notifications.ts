@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import type { AppNotification } from '@/types'
 import { apiFetch } from '@/utils/api'
 import { connectEcho, disconnectEcho } from '@/utils/echo'
+import { formatDateTime24, formatReferenceNo } from '@/utils/format'
 import { useAuthStore } from '@/stores/auth'
 
 function mapNotification(raw: Record<string, unknown>): AppNotification {
@@ -13,11 +14,14 @@ function mapNotification(raw: Record<string, unknown>): AppNotification {
         ? false
         : raw.read_at == null
 
+  const id = String(raw.notification_id ?? raw.id ?? '')
+
   return {
-    id: String(raw.notification_id ?? raw.id ?? ''),
+    id,
     title: String(raw.title ?? raw.subject ?? 'Notification'),
     detail: String(raw.detail ?? raw.message ?? raw.body ?? ''),
-    time: String(raw.time ?? raw.created_at ?? ''),
+    time: formatDateTime24(String(raw.time ?? raw.created_at ?? '')),
+    referenceNo: formatReferenceNo(id),
     unread,
   }
 }
