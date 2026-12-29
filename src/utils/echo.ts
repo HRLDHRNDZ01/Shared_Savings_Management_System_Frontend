@@ -10,13 +10,33 @@ declare global {
 
 let echoInstance: Echo<'reverb'> | null = null
 
+function isLocalHost(host: string): boolean {
+  return host === 'localhost' || host === '127.0.0.1'
+}
+
+function canConnectRealtime(): boolean {
+  const key = String(import.meta.env.VITE_REVERB_APP_KEY || '').trim()
+  const wsHost = String(import.meta.env.VITE_REVERB_HOST || '').trim()
+
+  if (!key || !wsHost) {
+    return false
+  }
+
+  // Production pages must not dial a local Reverb server.
+  if (!isLocalHost(window.location.hostname) && isLocalHost(wsHost)) {
+    return false
+  }
+
+  return true
+}
+
 export function getEcho(): Echo<'reverb'> | null {
   return echoInstance
 }
 
 export function connectEcho(): Echo<'reverb'> | null {
   const token = getAuthToken()
-  if (!token) return null
+  if (!token || !canConnectRealtime()) return null
 
   if (echoInstance) {
     return echoInstance
