@@ -126,6 +126,7 @@ onMounted(async () => {
             <div>
               <p>{{ note.title }}</p>
               <small>{{ note.time }}</small>
+              <small>Ref No. {{ note.referenceNo }}</small>
             </div>
           </li>
         </ul>
@@ -353,6 +354,7 @@ onMounted(async () => {
 }
 
 .note-list__item small {
+  display: block;
   color: var(--ss-muted);
 }
 

@@ -22,7 +22,20 @@ const form = reactive({
   name: '',
   type: 'Personal' as SpaceType,
   targetAmount: '',
+  storageAccountId: '',
 })
+const newStorageAccountName = ref('')
+const isAddingStorageAccount = ref(false)
+const OTHER_STORAGE = 'other'
+
+const editingSpaceId = ref('')
+const editError = ref('')
+const editForm = reactive({
+  targetAmount: '',
+  storageAccountId: '',
+})
+const newEditStorageAccountName = ref('')
+const isAddingEditStorageAccount = ref(false)
 
 const inviteSpaceId = ref('')
 const searchQuery = ref('')
@@ -43,6 +56,24 @@ const inviteSpace = computed(() =>
 )
 
 const activeMembers = computed(() => membersFor(inviteSpaceId.value))
+
+const selectedCreateAccount = computed(() =>
+  spacesStore.storageAccounts.find((account) => account.id === form.storageAccountId) || null,
+)
+
+const showCreateAddField = computed(() => {
+  if (form.storageAccountId === OTHER_STORAGE) return true
+  return Boolean(selectedCreateAccount.value && !selectedCreateAccount.value.isBank)
+})
+
+const selectedEditAccount = computed(() =>
+  spacesStore.storageAccounts.find((account) => account.id === editForm.storageAccountId) || null,
+)
+
+const showEditAddField = computed(() => {
+  if (editForm.storageAccountId === OTHER_STORAGE) return true
+  return Boolean(selectedEditAccount.value && !selectedEditAccount.value.isBank)
+})
 
 function isOwner(space: { ownerId: string; members: { userId: string; role: string }[] }) {
   const userId = auth.user?.id
@@ -105,11 +136,21 @@ async function syncSharedMembers() {
   )
 }
 
-function openForm() {
+async function openForm() {
   showForm.value = true
   formError.value = ''
   formSuccess.value = ''
   closeInvite()
+  closeEdit()
+  try {
+    await spacesStore.fetchStorageAccounts()
+    const firstBank = spacesStore.storageAccounts.find((account) => account.isBank)
+    if (!form.storageAccountId && firstBank) {
+      form.storageAccountId = firstBank.id
+    }
+  } catch (error) {
+    formError.value = error instanceof Error ? error.message : 'Unable to load storage accounts.'
+  }
 }
 
 function closeForm() {
@@ -117,7 +158,30 @@ function closeForm() {
   form.name = ''
   form.type = 'Personal'
   form.targetAmount = ''
+  form.storageAccountId = ''
+  newStorageAccountName.value = ''
+  isAddingStorageAccount.value = false
   formError.value = ''
+}
+
+async function addStorageAccount() {
+  const name = newStorageAccountName.value.trim()
+  if (!name) {
+    formError.value = 'Enter a storage account name.'
+    return
+  }
+
+  formError.value = ''
+  isAddingStorageAccount.value = true
+  try {
+    const created = await spacesStore.createStorageAccount(name)
+    form.storageAccountId = created.id
+    newStorageAccountName.value = ''
+  } catch (error) {
+    formError.value = error instanceof Error ? error.message : 'Unable to create storage account.'
+  } finally {
+    isAddingStorageAccount.value = false
+  }
 }
 
 async function submitSpace() {
@@ -135,12 +199,17 @@ async function submitSpace() {
     formError.value = 'Enter a valid goal amount.'
     return
   }
+  if (form.type === 'Shared' && (!form.storageAccountId || form.storageAccountId === OTHER_STORAGE)) {
+    formError.value = 'Select where this shared space is stored.'
+    return
+  }
 
   try {
     const data = await spacesStore.createSpace({
       name,
       type: form.type,
       targetAmount,
+      storageAccountId: form.storageAccountId || undefined,
     })
     formSuccess.value = 'Space created successfully.'
     closeForm()
@@ -164,8 +233,86 @@ async function submitSpace() {
   }
 }
 
+async function openEdit(space: { id: string; goal: number; storageAccountId: string }) {
+  showForm.value = false
+  closeInvite()
+  editingSpaceId.value = space.id
+  editError.value = ''
+  formSuccess.value = ''
+  editForm.targetAmount = String(space.goal || '')
+  editForm.storageAccountId = space.storageAccountId || OTHER_STORAGE
+  newEditStorageAccountName.value = ''
+  try {
+    await spacesStore.fetchStorageAccounts()
+    if (!space.storageAccountId) {
+      const firstBank = spacesStore.storageAccounts.find((account) => account.isBank)
+      editForm.storageAccountId = firstBank?.id || OTHER_STORAGE
+    }
+  } catch (error) {
+    editError.value = error instanceof Error ? error.message : 'Unable to load storage accounts.'
+  }
+}
+
+function closeEdit() {
+  editingSpaceId.value = ''
+  editForm.targetAmount = ''
+  editForm.storageAccountId = ''
+  newEditStorageAccountName.value = ''
+  isAddingEditStorageAccount.value = false
+  editError.value = ''
+}
+
+async function addEditStorageAccount() {
+  const name = newEditStorageAccountName.value.trim()
+  if (!name) {
+    editError.value = 'Enter a storage account name.'
+    return
+  }
+
+  editError.value = ''
+  isAddingEditStorageAccount.value = true
+  try {
+    const created = await spacesStore.createStorageAccount(name)
+    editForm.storageAccountId = created.id
+    newEditStorageAccountName.value = ''
+  } catch (error) {
+    editError.value = error instanceof Error ? error.message : 'Unable to create storage account.'
+  } finally {
+    isAddingEditStorageAccount.value = false
+  }
+}
+
+async function submitEdit() {
+  if (!editingSpaceId.value) return
+
+  const targetAmount = Number(editForm.targetAmount)
+  if (!Number.isFinite(targetAmount) || targetAmount <= 0) {
+    editError.value = 'Enter a valid goal amount.'
+    return
+  }
+
+  const space = spacesStore.spaces.find((item) => item.id === editingSpaceId.value)
+  if (space?.type === 'Shared' && (!editForm.storageAccountId || editForm.storageAccountId === OTHER_STORAGE)) {
+    editError.value = 'Select where this shared space is stored.'
+    return
+  }
+
+  editError.value = ''
+  try {
+    await spacesStore.updateSpace(editingSpaceId.value, {
+      targetAmount,
+      storageAccountId: editForm.storageAccountId === OTHER_STORAGE ? '' : editForm.storageAccountId,
+    })
+    formSuccess.value = 'Space updated successfully.'
+    closeEdit()
+  } catch (error) {
+    editError.value = error instanceof Error ? error.message : 'Unable to update space.'
+  }
+}
+
 async function openInvite(spaceId: string) {
   showForm.value = false
+  closeEdit()
   inviteSpaceId.value = spaceId
   searchQuery.value = ''
   selectedUser.value = null
@@ -289,6 +436,36 @@ onUnmounted(() => {
           </select>
         </label>
         <label>
+          Stored in
+          <select v-model="form.storageAccountId" :required="form.type === 'Shared'">
+            <option value="">Select storage account</option>
+            <option
+              v-for="account in spacesStore.storageAccounts"
+              :key="account.id"
+              :value="account.id"Other (
+            >
+              {{ account.name }}
+            </option>
+            <option :value="OTHER_STORAGE">not a bank)</option>
+          </select>
+        </label>
+        <div v-if="showCreateAddField" class="storage-add">
+          <input
+            v-model="newStorageAccountName"
+            type="text"
+            maxlength="50"
+            placeholder="Add another, e.g. GCash"
+          />
+          <button
+            type="button"
+            class="btn btn--ghost"
+            :disabled="isAddingStorageAccount"
+            @click="addStorageAccount"
+          >
+            {{ isAddingStorageAccount ? 'Adding…' : 'Add' }}
+          </button>
+        </div>
+        <label>
           Goal amount
           <input
             v-model="form.targetAmount"
@@ -303,6 +480,59 @@ onUnmounted(() => {
           <button type="button" class="btn btn--ghost" @click="closeForm">Cancel</button>
           <button type="submit" class="btn" :disabled="spacesStore.isSaving">
             {{ spacesStore.isSaving ? 'Creating…' : 'Create Space' }}
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <section v-if="editingSpaceId" class="form-panel">
+      <h2>Edit savings space</h2>
+      <p v-if="editError" class="alert alert--error" role="alert">{{ editError }}</p>
+      <form class="form" @submit.prevent="submitEdit">
+        <label>
+          Goal amount
+          <input
+            v-model="editForm.targetAmount"
+            type="number"
+            min="1"
+            step="0.01"
+            required
+          />
+        </label>
+        <label>
+          Stored in
+          <select v-model="editForm.storageAccountId">
+            <option value="">Select storage account</option>
+            <option
+              v-for="account in spacesStore.storageAccounts"
+              :key="account.id"
+              :value="account.id"
+            >
+              {{ account.name }}
+            </option>
+            <option :value="OTHER_STORAGE">Other</option>
+          </select>
+        </label>
+        <div v-if="showEditAddField" class="storage-add">
+          <input
+            v-model="newEditStorageAccountName"
+            type="text"
+            maxlength="50"
+            placeholder="Add another, e.g. GCash"
+          />
+          <button
+            type="button"
+            class="btn btn--ghost"
+            :disabled="isAddingEditStorageAccount"
+            @click="addEditStorageAccount"
+          >
+            {{ isAddingEditStorageAccount ? 'Adding…' : 'Add' }}
+          </button>
+        </div>
+        <div class="form__actions">
+          <button type="button" class="btn btn--ghost" @click="closeEdit">Cancel</button>
+          <button type="submit" class="btn" :disabled="spacesStore.isSaving">
+            {{ spacesStore.isSaving ? 'Saving…' : 'Save changes' }}
           </button>
         </div>
       </form>
@@ -393,12 +623,23 @@ onUnmounted(() => {
         </div>
         <p class="card__balance">{{ formatCurrency(space.balance) }}</p>
         <p class="card__goal">Goal: {{ formatCurrency(space.goal) }}</p>
+        <p v-if="space.storageAccountName" class="card__storage">
+          Stored in: {{ space.storageAccountName }}
+        </p>
         <div class="progress" :aria-label="`${space.progress}% complete`">
           <span :style="{ width: `${space.progress}%` }" />
         </div>
         <p class="card__progress">{{ space.progress }}% complete</p>
 
         <div class="card__actions">
+          <button
+            v-if="isOwner(space)"
+            type="button"
+            class="btn btn--ghost btn--small"
+            @click="openEdit(space)"
+          >
+            Edit
+          </button>
           <button
             v-if="space.type === 'Shared' && isOwner(space)"
             type="button"
@@ -635,6 +876,26 @@ onUnmounted(() => {
   padding: 0.75rem 0.85rem;
   font: inherit;
   background: #fff;
+}
+
+.storage-add {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.5rem;
+}
+
+.storage-add input {
+  border: 1px solid var(--ss-line);
+  border-radius: 0.7rem;
+  padding: 0.75rem 0.85rem;
+  font: inherit;
+  background: #fff;
+}
+
+.card__storage {
+  margin: 0;
+  color: var(--ss-muted, #4d6359);
+  font-size: 0.88rem;
 }
 
 .form__actions {
