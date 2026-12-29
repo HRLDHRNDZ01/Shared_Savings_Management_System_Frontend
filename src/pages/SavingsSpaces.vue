@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import BalanceToggle from '@/components/BalanceToggle.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useInvitesStore } from '@/stores/invites'
@@ -43,6 +44,16 @@ const selectedUser = ref<UserSearchResult | null>(null)
 const inviteError = ref('')
 const inviteSuccess = ref('')
 let searchTimer: ReturnType<typeof setTimeout> | null = null
+
+const hiddenBalances = reactive<Record<string, boolean>>({})
+
+function toggleBalance(spaceId: string) {
+  hiddenBalances[spaceId] = !hiddenBalances[spaceId]
+}
+
+function formatSpaceBalance(spaceId: string, balance: number) {
+  return hiddenBalances[spaceId] ? '••••••' : formatCurrency(balance)
+}
 
 const spacesWithProgress = computed(() =>
   spacesStore.spaces.map((space) => ({
@@ -621,7 +632,13 @@ onUnmounted(() => {
           <h2>{{ space.name }}</h2>
           <span class="tag">{{ space.type }}</span>
         </div>
-        <p class="card__balance">{{ formatCurrency(space.balance) }}</p>
+        <div class="card__balance-row">
+          <p class="card__balance">{{ formatSpaceBalance(space.id, space.balance) }}</p>
+          <BalanceToggle
+            :hidden="Boolean(hiddenBalances[space.id])"
+            @toggle="toggleBalance(space.id)"
+          />
+        </div>
         <p class="card__goal">Goal: {{ formatCurrency(space.goal) }}</p>
         <p v-if="space.storageAccountName" class="card__storage">
           Stored in: {{ space.storageAccountName }}
@@ -962,8 +979,16 @@ onUnmounted(() => {
   color: var(--ss-muted);
 }
 
-.card__balance {
+.card__balance-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
   margin: 0.85rem 0 0.2rem;
+}
+
+.card__balance {
+  margin: 0;
   font-family: 'Fraunces', serif;
   font-size: 1.55rem;
   font-weight: 700;
