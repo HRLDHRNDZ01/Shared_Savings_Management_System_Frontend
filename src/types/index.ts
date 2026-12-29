@@ -32,6 +32,12 @@ export interface UserGroup {
   menuIds: string[]
 }
 
+export interface StorageAccount {
+  id: string
+  name: string
+  isBank: boolean
+}
+
 export interface SavingsSpace {
   id: string
   ownerId: string
@@ -39,6 +45,8 @@ export interface SavingsSpace {
   balance: number
   goal: number
   type: SpaceType
+  storageAccountId: string
+  storageAccountName: string
   members: SpaceMember[]
 }
 
@@ -59,6 +67,7 @@ export interface AppNotification {
   title: string
   detail: string
   time: string
+  referenceNo: string
   unread: boolean
 }
 

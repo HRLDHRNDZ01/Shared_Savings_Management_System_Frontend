@@ -4,6 +4,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import { useInvitesStore } from '@/stores/invites'
 import { useNotificationsStore } from '@/stores/notifications'
 import { useSpacesStore } from '@/stores/spaces'
+import { formatDateTime24, formatReferenceNo } from '@/utils/format'
 
 const notificationsStore = useNotificationsStore()
 const invitesStore = useInvitesStore()
@@ -103,7 +104,8 @@ onMounted(() => {
           <div>
             <h3>{{ invite.spaceName }}</h3>
             <p>Invited by {{ invite.invitedBy }}</p>
-            <small v-if="invite.createdAt">{{ invite.createdAt }}</small>
+            <small v-if="invite.createdAt">{{ formatDateTime24(invite.createdAt) }}</small>
+            <small v-if="invite.id">Ref No. {{ formatReferenceNo(invite.id, 'INV') }}</small>
           </div>
           <div class="invite-item__actions">
             <button
@@ -152,6 +154,7 @@ onMounted(() => {
             <h2>{{ note.title }}</h2>
             <p>{{ note.detail }}</p>
             <small>{{ note.time }}</small>
+            <small>Ref No. {{ note.referenceNo }}</small>
           </div>
         </article>
       </div>
@@ -297,6 +300,7 @@ onMounted(() => {
 
 .invite-item p,
 .invite-item small {
+  display: block;
   margin: 0;
   color: var(--ss-muted);
 }
@@ -350,6 +354,7 @@ onMounted(() => {
 }
 
 .item small {
+  display: block;
   color: var(--ss-muted);
 }
 
